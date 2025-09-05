@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>RDX Chat - Windows 95 Style</title>
+  <style>
+    body {
+      background: teal;
+      font-family: "MS Sans Serif", Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+    }
+    .window {
+      background: #c0c0c0;
+      border: 2px solid #fff;
+      border-right-color: #404040;
+      border-bottom-color: #404040;
+      width: 400px;
+      margin: 50px auto;
+      padding: 10px;
+      box-shadow: 2px 2px 0 #000;
+    }
+    .title-bar {
+      background: navy;
+      color: white;
+      padding: 2px 5px;
+      font-weight: bold;
+    }
+    button {
+      font-family: inherit;
+      background: #c0c0c0;
+      border: 2px solid #fff;
+      border-right-color: #404040;
+      border-bottom-color: #404040;
+      padding: 2px 6px;
+      cursor: pointer;
+      margin: 2px;
+    }
+    input {
+      border: 2px inset #fff;
+      padding: 2px;
+      width: 95%;
+      margin: 3px 0;
+    }
+    #friends {
+      border: 2px inset #fff;
+      background: white;
+      height: 100px;
+      overflow-y: auto;
+      margin-bottom: 5px;
+      padding: 3px;
+    }
+    #chat-box {
+      border: 2px inset #fff;
+      background: white;
+      height: 150px;
+      overflow-y: auto;
+      margin-bottom: 5px;
+      padding: 3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="window" id="login-screen">
+    <div class="title-bar">RDX Chat - Login</div>
+    <input id="username" placeholder="Username"><br>
+    <input id="email" placeholder="Email"><br>
+    <input id="password" type="password" placeholder="Password"><br>
+    <button onclick="signUp()">Sign Up</button>
+    <button onclick="login()">Login</button>
+  </div>
+
+  <div class="window" id="chat-screen" style="display:none;">
+    <div class="title-bar">RDX Chat - Friends</div>
+    <div id="friends"></div>
+    <input id="friendName" placeholder="Add friend by username">
+    <button onclick="addFriend()">Add</button>
+    <hr>
+    <div class="title-bar">Chat</div>
+    <div id="chat-box"></div>
+    <input id="msg" placeholder="Type a message">
+    <button onclick="sendMsg()">Send</button>
+  </div>
+
+  <!-- أصوات Windows 95 -->
+  <audio id="sound-login" src="https://win98icons.alexmeub.com/sounds/STARTUP.WAV"></audio>
+  <audio id="sound-msg" src="https://win98icons.alexmeub.com/sounds/DING.WAV"></audio>
+  <audio id="sound-friend" src="https://win98icons.alexmeub.com/sounds/CHORD.WAV"></audio>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
+    import { 
+      getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, onAuthStateChanged 
+    } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+    import { 
+      getFirestore, doc, setDoc, getDoc, updateDoc, arrayUnion, collection, query, where, getDocs, onSnapshot 
+    } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+
+    // ⚙️ Firebase Config - خاص بمشروعك
+    const firebaseConfig = {
+      apiKey: "AIzaSyBIDICZfGqnT83G6GbRYIQpw1gClmMZu3s",
+      authDomain: "rdx-chat.firebaseapp.com",
+      projectId: "rdx-chat",
+      storageBucket: "rdx-chat.firebasestorage.app",
+      messagingSenderId: "381123891639",
+      appId: "1:381123891639:web:cbc37c5807407831d29832",
+      measurementId: "G-5X2TR5R03L"
+    };
+
+    // 🟢 باقي الكود زي ما هو...
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let currentChatId = null;
+    let unsubscribe = null;
+
+    function playSound(id) {
+      const sound = document.getElementById(id);
+      if (sound) {
+        sound.currentTime = 0;
+        sound.play();
+      }
+    }
+
+    async function signUp() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const username = document.getElementById("username").value;
+      const userCred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(userCred.user, { displayName: username });
+      await setDoc(doc(db, "users", userCred.user.uid), {
+        username: username,
+        friends: []
+      });
+      alert("✅ Account created!");
+    }
+
+    async function login() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      await signInWithEmailAndPassword(auth, email, password);
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        playSound("sound-login");
+        document.getElementById("login-screen").style.display = "none";
+        document.getElementById("chat-screen").style.display = "block";
+        loadFriends();
+      }
+    });
+
+    async function loadFriends() {
+      const uid = auth.currentUser.uid;
+      const snap = await getDoc(doc(db, "users", uid));
+      if (snap.exists()) {
+        const data = snap.data();
+        const friendsDiv = document.getElementById("friends");
+        friendsDiv.innerHTML = "";
+        for (let f of data.friends) {
+          let div = document.createElement("div");
+          div.textContent = f.username;
+          div.style.cursor = "pointer";
+          div.onclick = () => openChat(f.uid, f.username);
+          friendsDiv.appendChild(div);
+        }
+      }
+    }
+
+    async function addFriend() {
+      const friendName = document.getElementById("friendName").value;
+      if (!friendName) return;
+
+      const q = query(collection(db, "users"), where("username", "==", friendName));
+      const snap = await getDocs(q);
+      if (snap.empty) return alert("❌ User not found");
+
+      const friendDoc = snap.docs[0];
+      const friendUid = friendDoc.id;
+
+      const uid = auth.currentUser.uid;
+      if (uid === friendUid) return alert("❌ You can't add yourself!");
+
+      const meRef = doc(db, "users", uid);
+      const meSnap = await getDoc(meRef);
+      const meData = meSnap.data();
+
+      if (meData.friends.some(f => f.uid === friendUid)) {
+        return alert("⚠️ Already your friend!");
+      }
+
+      await updateDoc(meRef, {
+        friends: arrayUnion({ uid: friendUid, username: friendName })
+      });
+      await updateDoc(friendDoc.ref, {
+        friends: arrayUnion({ uid: uid, username: auth.currentUser.displayName })
+      });
+
+      const chatId = [uid, friendUid].sort().join("_");
+      await setDoc(doc(db, "chats", chatId), {
+        members: [uid, friendUid],
+        messages: []
+      });
+
+      alert("✅ Friend added!");
+      playSound("sound-friend");
+      loadFriends();
+    }
+
+    async function openChat(friendUid, friendName) {
+      const chatBox = document.getElementById("chat-box");
+      chatBox.innerHTML = `<p>📨 Chat with <b>${friendName}</b></p>`;
+      const chatId = [auth.currentUser.uid, friendUid].sort().join("_");
+      currentChatId = chatId;
+      if (unsubscribe) unsubscribe();
+
+      unsubscribe = onSnapshot(doc(db, "chats", chatId), (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          chatBox.innerHTML = `<p>📨 Chat with <b>${friendName}</b></p>`;
+          data.messages.forEach(m => {
+            let p = document.createElement("p");
+            p.innerHTML = `<b>${m.user}:</b> ${m.text}`;
+            chatBox.appendChild(p);
+          });
+          chatBox.scrollTop = chatBox.scrollHeight;
+          playSound("sound-msg");
+        }
+      });
+    }
+
+    async function sendMsg() {
+      if (!currentChatId) return alert("❌ Open chat first!");
+      const input = document.getElementById("msg");
+      if (!input.value.trim()) return;
+
+      const chatRef = doc(db, "chats", currentChatId);
+      await updateDoc(chatRef, {
+        messages: arrayUnion({
+          user: auth.currentUser.displayName || "Me",
+          text: input.value,
+          time: new Date().toISOString()
+        })
+      });
+      input.value = "";
+    }
+
+    window.signUp = signUp;
+    window.login = login;
+    window.addFriend = addFriend;
+    window.sendMsg = sendMsg;
+  </script>
+</body>
+</html>
